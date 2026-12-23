@@ -164,7 +164,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   <dl>
     <div><dt>Distance</dt><dd><span id="dist">0</span> m</dd></div>
     <div><dt>Eggs</dt><dd id="eggs">0</dd></div>
-    <div id="crowbox"><dt>Crows</dt><dd id="crows">0</dd></div>
+    <div id="crowbox"><dt>Foes</dt><dd id="crows">0</dd></div>
     <div><dt>Level</dt><dd id="level">1</dd></div>
   </dl>
   <div id="hearts" role="img" aria-label="3 hearts left"></div>
@@ -179,7 +179,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
 
 <main id="start">
   <div class="modes">
-    <button id="run" disabled><b>Egg run</b><span>Grab the gold, dodge the crows</span></button>
+    <button id="run" disabled><b>Egg run</b><span>Grab the gold, dodge the gang</span></button>
     <button id="fight" disabled><b>Crow fight</b><span>Hold to fire eggs right back</span></button>
   </div>
   <button id="hangar"><b>Hangar</b><span>Spend <em class="bank">0</em> eggs on upgrades</span></button>
@@ -417,10 +417,10 @@ const SHEET = new THREE.PlaneGeometry(1, 1, 40, 40);
 const VERT = body => `uniform float t; varying vec2 P;
   void main(){ P = vec2(uv.x, 1. - uv.y); vec2 q = P; ${body}
   gl_Position = projectionMatrix * modelViewMatrix * vec4(q.x - .5, .5 - q.y, position.z, 1.); }`;
-const FRAG = (warp, paint) => `uniform sampler2D map; uniform float t, flash, alpha; uniform vec3 tint; varying vec2 P;
+const FRAG = (warp, paint) => `uniform sampler2D map; uniform float t, flash, alpha; uniform vec3 tint, dye; varying vec2 P;
   void main(){ vec2 p = P; ${warp}
   vec4 c = texture2D(map, vec2(p.x, 1. - p.y)); ${paint}
-  c.rgb = mix(c.rgb * tint, vec3(1.), flash); c.a *= alpha; if (c.a < .004) discard;
+  c.rgb = mix(c.rgb * tint + dye, vec3(1.), flash); c.a *= alpha; if (c.a < .004) discard;
   gl_FragColor = c; #include <colorspace_fragment>
   }`.replace(/; #include/, ';\n#include');
 const LOOK = {
@@ -441,7 +441,7 @@ const LOOK = {
 function cutout(kind, size, order = 5) {
   const m = new THREE.Mesh(SHEET, new THREE.ShaderMaterial({
     vertexShader: LOOK[kind][0], fragmentShader: LOOK[kind][1], transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { map: { value: tex[kind] }, t: { value: rand(9) }, flash: { value: 0 }, alpha: { value: 1 }, tint }
+    uniforms: { map: { value: tex[kind] }, t: { value: rand(9) }, flash: { value: 0 }, alpha: { value: 1 }, dye: { value: new THREE.Color(0) }, tint }
   }));
   m.scale.setScalar(size); m.renderOrder = order; scene.add(m);
   m.tick = dt => m.material.uniforms.t.value += dt;
@@ -509,6 +509,8 @@ const Sound = {
   egg(n) { const f = 660 * Math.pow(2, [0, 2, 4, 7, 9, 12, 14, 16][Math.min(n, 7)] / 12); this.tone(f, .16, { v: .16 }); this.tone(f * 1.5, .22, { v: .07 }); },
   shoot() { this.tone(520, .09, { to: 210, v: .1, type: 'square' }); },
   splat() { this.puff(.16, 900, .5); this.tone(300, .14, { to: 90, v: .2 }); },
+  zap() { this.puff(.4, 1800, .9); this.puff(.6, 160, .9); },
+  caw() { this.tone(900, .16, { type: 'sawtooth', to: 520, v: .07 }); },
   hurt() { this.puff(.35, 400, .9); [0, .1, .2].forEach((d, i) => this.ctx && this.tone(760 - i * 90, .1, { type: 'sawtooth', to: 420, v: .13, at: this.ctx.currentTime + d })); },
   good() { [0, 4, 7, 12].forEach((s, i) => this.ctx && this.tone(523 * Math.pow(2, s / 12), .22, { v: .15, at: this.ctx.currentTime + i * .08 })); },
   over() { [7, 4, 2, -5].forEach((s, i) => this.ctx && this.tone(392 * Math.pow(2, s / 12), .35, { v: .18, at: this.ctx.currentTime + i * .2 })); },
@@ -574,11 +576,55 @@ const Hangar = {
 
 </script>
 <script>
+// Extra enemies, each introduced at its own distance. All are built from code except the crow art.
+const FOES = [ // from = metres before it can appear, odds = how common, rest = extra breathing space after it
+  { id: 'crow', from: 0, odds: 5, rest: 0 },
+  { id: 'bees', from: 120, odds: 3, rest: 10, hello: 'Angry bees!' },
+  { id: 'flock', from: 260, odds: 2.5, rest: 16, hello: 'Crow squadron!' },
+  { id: 'diver', from: 420, odds: 3, rest: 4, hello: 'Red divers swoop at you!' },
+  { id: 'fox', from: 650, odds: 1.6, rest: 22, hello: 'Fox in a balloon!' },
+  { id: 'storm', from: 950, odds: 1.6, rest: 20, hello: 'Storm cloud! Stay out from under it' }
+];
+const MODELS = {}, IDENT = new THREE.Matrix4();
+function model(name, build) {
+  const src = MODELS[name] ??= (() => { const b = new Builder(); build(b, IDENT); return b.mesh(); })();
+  const m = new THREE.Mesh(src.geometry, src.material.clone()); m.castShadow = true;
+  m.flash = v => m.material.emissive.setScalar(v); return m;
+}
+const beeMesh = () => {
+  const m = model('bee', (b, I) => {
+    b.add(ICO, '#ffc21f', mat(I, 0, 0, 0, .62, .46, .46));
+    for (const x of [-.12, .24]) b.add(CYL, '#2a1a16', mat(I, x, 0, 0, .475, .13, .475, 0, 0, Math.PI / 2));
+    b.add(ICO, '#2a1a16', mat(I, -.6, .04, 0, .29)); b.add(CONE, '#2a1a16', mat(I, .72, 0, 0, .1, .3, .1, 0, 0, -Math.PI / 2));
+    for (const z of [-.13, .16]) b.add(ICO, '#fff', mat(I, -.78, .1, z, .11));
+    for (const z of [-.12, .12]) b.add(BOX, '#2a1a16', mat(I, -.74, .4, z, .05, .34, .05, 0, 0, .5));
+  });
+  const w = model('beewing', (b, I) => { b.add(ICO, '#e9f7ff', mat(I, .1, .4, .1, .24, .46, .05, 0, 0, -.35)); b.add(ICO, '#d3ecfb', mat(I, .3, .32, -.1, .2, .38, .05, 0, 0, -.8)); });
+  w.position.y = .3; m.add(w); m.wings = w; return m;
+};
+const foxMesh = () => model('fox', (b, I) => {
+  for (let i = 0; i < 12; i++) b.add(new THREE.SphereGeometry(1.55, 1, 8, i * TAU / 12, TAU / 12), i % 2 ? '#fff1dc' : '#7d3fb0', mat(I, 0, 1.75, 0, 1, 1.12, 1));
+  b.add(CYL, '#5a2b85', mat(I, 0, .12, 0, .5, .22, .5));
+  for (const x of [-.42, .42]) for (const z of [-.35, .35]) b.add(BOX, '#6b4327', mat(I, x, -.35, z, .05, 1, .05));
+  b.add(BOX, '#a86a35', mat(I, 0, -1.15, 0, 1.15, .75, 1)); b.add(BOX, '#7a4526', mat(I, 0, -.78, 0, 1.28, .14, 1.12));
+  b.add(ICO, '#ee7a2b', mat(I, 0, -.32, .1, .42, .4, .4)); b.add(CONE, '#fff1dc', mat(I, -.45, -.4, .15, .2, .42, .2, 0, 0, Math.PI / 2)); b.add(ROCK, '#2a1a16', mat(I, -.68, -.4, .15, .08));
+  for (const z of [-.12, .34]) { b.add(CONE, '#ee7a2b', mat(I, .05, .14, z, .15, .36, .1)); b.add(ICO, '#2a1a16', mat(I, -.36, -.22, z + .02, .07)); }
+});
+const stormMesh = () => {
+  const m = model('storm', (b, I) => [[-1.25, -.05, .8], [-.45, .3, 1.05], [.5, .25, 1.1], [1.35, -.05, .8], [0, -.25, .9]].forEach(([x, y, s], i) => b.add(ICO, i % 2 ? '#34324d' : '#413f5e', mat(I, x, y, rand(-.2, .2), s, s * .82, s), .08)));
+  const g = new Builder(); let x = 0, y = -.8;
+  for (let i = 0; i < 8; i++) { const d = i % 2 ? .75 : -.65; g.add(BOX, '#fff', mat(IDENT, x + d / 2, y - .7, .2, .24, 1.6, .16, 0, 0, d * .52)); x += d; y -= 1.35; }
+  const bolt = MODELS.bolt ??= g.mesh(), z = new THREE.Mesh(bolt.geometry, new THREE.MeshBasicMaterial({ color: 0xfff27a, fog: false }));
+  z.visible = false; m.add(z); m.bolt = z; m.flash = v => m.material.emissive.setRGB(v * .5, v * .36, v * .04); return m;
+};
+
+</script>
+<script>
 // Tilt steering. Works from gravity, so it never drifts and suits any way up or hold.
 const Tilt = {
   touch: matchMedia('(pointer:coarse)').matches, supported: 'DeviceOrientationEvent' in window,
   want: false, live: false, x: 0, y: 0, base: null, raw: null, since: 0, perms: null, state: null, sens: 1, flip: false,
-  RANGE: [28, 19, 12], // degrees of tilt for full travel: gentle, normal, quick
+  RANGE: [42, 30, 20], // degrees of tilt for full travel: gentle, normal, quick
   load(store) {
     this.store = store; const s = store.get('tilt', {}) || {};
     this.available = this.touch && this.supported;
@@ -610,11 +656,11 @@ const Tilt = {
     const d = Math.PI / 180, b = e.beta * d, g = e.gamma * d, a = (screen.orientation?.angle ?? window.orientation ?? 0) * d;
     const X = -Math.cos(b) * Math.sin(g), Y = Math.sin(b), Z = Math.cos(b) * Math.cos(g); // "up", as the phone sees it
     const ux = X * Math.cos(a) - Y * Math.sin(a), uy = X * Math.sin(a) + Y * Math.cos(a), now = performance.now();
-    const k = this.raw ? 1 - Math.exp(-Math.min(100, now - this.at) / 45) : 1; this.at = now; // smooth out hand shake
+    const k = this.raw ? 1 - Math.exp(-Math.min(100, now - this.at) / 130) : 1; this.at = now; // smooth out hand shake
     this.raw = this.raw ? this.raw.map((v, i) => v + ([ux, uy, Z][i] - v) * k) : [ux, uy, Z];
     const [p, q, r] = this.raw, roll = Math.atan2(-p, Math.hypot(q, r)) / d, pitch = Math.atan2(q, r) / d;
     if (!this.base) { if (now - this.since > 500) this.base = [roll, pitch]; this.x = this.y = 0; return; }
-    const range = this.RANGE[this.sens], soft = v => { const s = Math.max(0, Math.abs(v) - .8) / range; return Math.sign(v) * Math.min(1, s); };
+    const range = this.RANGE[this.sens], soft = v => { const s = Math.min(1, Math.max(0, Math.abs(v) - 1.2) / range); return Math.sign(v) * s * (.6 + .4 * s); }; // softest near the centre
     this.x = soft(roll - this.base[0]);
     this.y = soft(((pitch - this.base[1] + 540) % 360) - 180) * (this.flip ? -1 : 1);
   }
@@ -665,7 +711,7 @@ function begin(mode, from) {
   clearSky();
   Object.assign(G, { mode, dist: 0, eggs: 0, crows: 0, level: 1, lives: maxLives(), streak: 0, boost: 0, cool: 0 }, from);
   drawHearts(); shown.lives = null; $('shop').hidden = true;
-  Object.assign(G, { safe: 2, nextEgg: G.dist + 15, nextCrow: G.dist + 70, nextCorn: G.dist + 260 });
+  Object.assign(G, { safe: 2, nextEgg: G.dist + 15, nextCrow: G.dist + 50, nextCorn: G.dist + 260, met: {} });
   Sound.start(); setState('play'); toast(mode === 'fight' ? 'Hold to fire!' : 'Grab the eggs!'); document.activeElement?.blur?.();
 }
 function pause() { if (G.state !== 'play') return; setState('paused'); panel('Paused', Math.floor(G.dist) + ' m', `${NAMES[G.mode]}, level ${G.level}`, 'Keep flying'); }
@@ -678,7 +724,7 @@ function crash() {
   if (s > best) store.set(key, s);
   Sound.over(); setState('over'); wake?.release?.().catch(() => { }); wake = null;
   panel(s > best && best ? 'New best flight!' : 'Crash landing', s.toLocaleString(),
-    `${Math.floor(G.dist)} m, ${G.eggs} egg${G.eggs === 1 ? '' : 's'}${G.mode === 'fight' ? `, ${G.crows} crow${G.crows === 1 ? '' : 's'}` : ''}. Your best is ${Math.max(s, best).toLocaleString()}.`, 'Fly again');
+    `${Math.floor(G.dist)} m, ${G.eggs} egg${G.eggs === 1 ? '' : 's'}${G.mode === 'fight' ? `, ${G.crows} foe${G.crows === 1 ? '' : 's'}` : ''}. Your best is ${Math.max(s, best).toLocaleString()}.`, 'Fly again');
 }
 
 /* ---------- things in the air ---------- */
@@ -698,9 +744,33 @@ function eggs(x) {
     egg(x + i * 1.35, Math.min(hi, Math.max(lo, y + up * (kind === 'arc' ? Math.sin(k * Math.PI) * 2.2 : kind === 'wave' ? Math.sin(k * TAU) * 1.1 : kind === 'climb' ? k * 3 : 0))));
   }
 }
-function crow(x, y, boss) {
-  const size = boss ? 7 : rand(2.5, 3.1), m = cutout('crow', size, 6);
+function foe(m, x, y, o) {
+  m.position.set(x, y, 0); scene.add(m);
+  Object.assign(m, { kind: 'crow', hp: 1, y0: y, ph: rand(TAU), v: 2, cool: 1.5, hot: 0, tick: () => { }, dust: [0x22222b, 0x3a3336, 0xffc933, 0xfff6e6] }, o); m.max = m.hp;
+  m.kill ??= () => { scene.remove(m); m.material.dispose(); }; items.push(m); return m;
+}
+function send(id, x) { // one wave of enemies; returns nothing, just fills the sky
+  const lo = -2.2, hi = view.top, y = rand(lo, hi);
+  if (id === 'bees') { const n = 3 + Math.min(3, Math.floor(G.level / 2)), c = Math.max(-.8, Math.min(hi - 1.2, y)); for (let i = 0; i < n; i++) foe(beeMesh(), x + i * 1.5, c + (i % 2 ? .9 : -.9), { way: 'zig', r: .55, v: 2.5, dust: [0xffc21f, 0x2a1a16] }); }
+  else if (id === 'flock') { const n = G.level > 4 ? 5 : 3, gap = 1.7, c = rand(lo + gap, hi - gap); for (let i = 0; i < n; i++) { const k = Math.ceil(i / 2) * (i % 2 ? 1 : -1), b = crow(x + Math.abs(k) * 1.7, c + k * gap, false, 2.1); b.way = 'glide'; b.v = 2.5; b.hp = b.max = 1; } }
+  else if (id === 'diver') { const b = crow(x, hi, false, 2.7); b.way = 'dive'; b.v = 2.5; b.hp = b.max = 1; b.material.uniforms.dye.value.setRGB(.42, .012, .02); b.dust = [0xc4232a, 0x5a1016, 0xffc933]; }
+  else if (id === 'fox') foe(foxMesh(), x, rand(-.4, hi - 1.6), { way: 'float', r: 1.35, hp: 4 + Math.floor(G.level / 2), tough: true, dust: [0x7d3fb0, 0xfff1dc, 0xee7a2b] });
+  else if (id === 'storm') foe(stormMesh(), x + 1, hi + .3, { way: 'storm', r: 1.2, hp: 6, cool: 1.6, tough: true, dust: [0x5b5978, 0x9b99b8, 0xfff27a] });
+  else crow(x, rand() < .35 ? Math.max(lo, Math.min(hi, fly.y)) : y);
+}
+function nextWave(x) {
+  const can = FOES.filter(f => G.dist >= f.from && !(f.id === 'storm' && items.some(o => o.way === 'storm')) && !(f.id === 'fox' && items.some(o => o.way === 'float')));
+  let f = can.find(f => f.hello && !G.met[f.id]); // always show a new enemy as soon as it is due
+  if (!f) { let n = rand(can.reduce((s, f) => s + f.odds, 0)); f = can.find(f => (n -= f.odds) <= 0) || can[0]; }
+  if (f.hello && !G.met[f.id]) toast(f.hello);
+  G.met[f.id] = 1; send(f.id, x);
+  G.nextCrow = G.dist + Math.max(13, (G.mode === 'fight' ? 24 : 32) - G.level * 2) * rand(.75, 1.25) + f.rest * (G.mode === 'fight' ? .6 : 1);
+}
+function lob(o, x, y, v, geo, color, g = 0) { const f = plain('feather', geo, color, .45); f.position.set(x, y, 0); f.v = v; f.g = g; extra.push(f); return f; }
+function crow(x, y, boss, size = boss ? 7 : rand(2.5, 3.1)) {
+  const m = cutout('crow', size, 6);
   m.scale.x *= -1; m.position.set(x, y, 0);
+  m.flash = v => m.material.uniforms.flash.value = v; m.hot = 0; m.dust = [0x22222b, 0x3a3336, 0xffc933, 0xfff6e6];
   Object.assign(m, { kind: 'crow', r: size * .27, hp: boss ? 20 + G.level * 4 : G.level > 6 && rand() < .4 ? 3 : G.level > 3 && rand() < .5 ? 2 : 1, y0: y, ph: rand(TAU), boss, way: pick(G.level < 2 ? ['glide', 'glide', 'wave'] : ['glide', 'wave', 'hunt']), v: rand(1.5, 3.5) + G.level * .25, shade: shadowFor(size * .6), cool: 2 });
   m.max = m.hp; const k = m.kill; m.kill = () => { k(); scene.remove(m.shade); };
   items.push(m); return m;
@@ -727,7 +797,7 @@ function hurt() {
   hud(); if (G.lives <= 0) crash();
 }
 function downed(c) {
-  G.crows++; Sound.splat(); burst(c.position.x, c.position.y, [0x22222b, 0x3a3336, 0xffc933, 0xfff6e6], c.boss ? 46 : 14, c.boss ? 9 : 6);
+  G.crows++; Sound.splat(); burst(c.position.x, c.position.y, c.dust, c.boss ? 46 : 14, c.boss ? 9 : 6);
   if (c.boss) { G.crows += 9; G.boss = null; $('boss').classList.remove('show'); toast('King Crow is down!'); Sound.good(); G.nextCrow = G.dist + 60; for (let i = 0; i < 9; i++) egg(c.position.x + rand(-2, 3), Math.max(-2, Math.min(view.top - 1, c.position.y + rand(-2.5, 2.5)))); }
 }
 
@@ -744,7 +814,7 @@ function play(dt) {
     if (G.mode === 'fight' && lv % 3 === 0) { G.boss = crow(edge + 4, 1, true); $('boss').classList.add('show'); $('bosshp').style.width = '100%'; toast('King Crow!'); }
   }
   if (G.dist > G.nextEgg) { eggs(edge); G.nextEgg = G.dist + rand(28, 46); }
-  if (G.dist > G.nextCrow && !G.boss) { crow(edge, rand() < .35 ? Math.max(-2.2, Math.min(view.top, fly.y)) : rand(-2.2, view.top)); G.nextCrow = G.dist + Math.max(14, (G.mode === 'fight' ? 30 : 42) - G.level * 3) * rand(.7, 1.3); }
+  if (G.dist > G.nextCrow && !G.boss) nextWave(edge);
   if (G.dist > G.nextCorn && !G.boss) { corn(edge, rand(-1.5, view.top - 1)); G.nextCorn = G.dist + rand(380, 560); }
   if (G.mode === 'fight' && (firing || keys.Space) && G.cool <= 0) { shoot(); G.cool = .2 / (1 + up.rate * .25); }
 
@@ -755,25 +825,39 @@ function play(dt) {
       if (o.boss) {
         p.x += (view.w * .3 - p.x) * dt * 1.2; p.y = 1 + Math.sin(clock * 1.1) * 2.6; o.cool -= dt;
         if (o.cool < 0) { o.cool = Math.max(.7, 1.5 - G.level * .05); const f = plain('feather', CONE, 0x2b2730, .45); f.scale.set(.22, 1.3, .22); f.position.set(p.x - 2, p.y, 0); const a = Math.atan2(fly.y - p.y, fly.x - p.x); f.v = [Math.cos(a) * 9, Math.sin(a) * 9]; f.rotation.z = a - Math.PI / 2; extra.push(f); }
+      } else if (o.way === 'float') { // fox drifts along and lobs tomatoes
+        p.x -= 2.6 * dt; p.y = o.y0 + Math.sin(clock * 1.3 + o.ph) * .7; o.rotation.z = Math.sin(clock * 1.6) * .07; o.cool -= dt;
+        if (o.cool < 0 && p.x < edge - 3) { o.cool = 2; const T = 1.1, dx = Math.max(-11, Math.min(3, fly.x - p.x)); lob(o, p.x - .6, p.y - .3, [dx / T, (fly.y - p.y) / T + 9 * T / 2], ICO, 0xe2331f, 9).scale.setScalar(.36); }
+      } else if (o.way === 'storm') { // glows as a warning, then strikes straight down
+        p.x -= 3 * dt; o.cool -= dt; const z = o.cool < 0; o.bolt.visible = z && Math.sin(clock * 60) > -.6;
+        if (z && !o.lit) { o.lit = true; Sound.zap(); }
+        if (z && Math.abs(fly.x - p.x) < 1.25 && fly.y < p.y) hurt();
+        o.hot = Math.max(o.hot, o.cool < .8 && !z ? .25 + .25 * Math.sin(clock * 26) : z ? .7 : 0);
+        if (o.cool < -.4) { o.cool = 2.1; o.lit = false; }
       } else {
         p.x -= (G.speed + o.v) * dt;
+        if (o.way === 'zig') { p.y = o.y0 + Math.sin(clock * 4 + o.ph) * .45; o.rotation.z = Math.sin(clock * 9 + o.ph) * .15; o.wings.scale.y = .35 + .65 * Math.abs(Math.sin(clock * 38 + o.ph)); }
+        if (o.way === 'dive') {
+          if (o.vy === undefined && p.x - fly.x < 8.5) { o.vy = Math.max(-11, (fly.y - p.y) / Math.max(.45, (p.x - fly.x) / (G.speed + o.v))); Sound.caw(); }
+          if (o.vy !== undefined) { p.y += o.vy * dt; if (p.y < -2.4) o.vy = Math.abs(o.vy) * .5; o.rotation.z += (Math.max(-.6, Math.min(.6, -o.vy * .08)) - o.rotation.z) * Math.min(1, dt * 8); }
+        }
         if (o.way === 'wave') p.y = o.y0 + Math.sin(clock * 2.4 + o.ph) * 1.3;
         if (o.way === 'hunt') p.y += Math.max(-1.8, Math.min(1.8, fly.y - p.y)) * dt;
         p.y = Math.max(-2.6, p.y);
       }
-      o.shade.position.copy(p); const u = o.material.uniforms.flash; u.value = Math.max(0, u.value - dt * 6);
+      o.shade?.position.copy(p); o.hot = Math.max(0, o.hot - dt * 6); o.flash(o.hot);
       for (const s of shots) if (!s.dead && near(o, s.position, o.r + .35)) {
-        s.dead = true; o.hp -= up.power + 1; u.value = .8; burst(s.position.x, s.position.y, [0xffc933, 0xfff6e6], 5, 4);
+        s.dead = true; o.hp -= up.power + 1; o.hot = .8; burst(s.position.x, s.position.y, [0xffc933, 0xfff6e6], 5, 4);
         if (o.boss) $('bosshp').style.width = Math.max(0, o.hp / o.max * 100) + '%';
         if (o.hp <= 0) { downed(o); o.kill(); return false; }
         Sound.splat();
       }
       if (near(o, me, o.r + 1.05)) {
         if (G.boost > 0 && !o.boss) { downed(o); o.kill(); return false; }
-        if (G.safe <= 0) { hurt(); if (!o.boss) { burst(p.x, p.y, [0x22222b], 8, 5); o.kill(); return false; } }
+        if (G.safe <= 0) { hurt(); if (!o.boss && !o.tough) { burst(p.x, p.y, o.dust, 8, 5); o.kill(); return false; } }
       }
     } else if (o.kind === 'feather') {
-      p.x += o.v[0] * dt; p.y += o.v[1] * dt;
+      o.v[1] -= (o.g || 0) * dt; p.x += o.v[0] * dt; p.y += o.v[1] * dt;
       if (near(o, me, 1.3)) { hurt(); o.kill(); return false; }
     } else {
       p.x -= G.speed * dt;
@@ -818,7 +902,7 @@ function frame(now) {
     }
     aim.x = Math.max(-half + 2.2, Math.min(half * .35, aim.x + kx * dt * 12)); aim.y = Math.max(-2.5, Math.min(view.top, aim.y + ky * dt * 11));
   }
-  const tx = playing ? aim.x : over ? fly.x : 0, ty = playing ? aim.y : over ? -14 : (view.w < 16 ? 1.2 : .1) + (calm ? 0 : Math.sin(clock * 1.5) * .22), k = 1 - Math.exp(-dt * (playing ? 7 * (1 + up.steer * .3) : over ? .9 : 3));
+  const tx = playing ? aim.x : over ? fly.x : 0, ty = playing ? aim.y : over ? -14 : (view.w < 16 ? 1.2 : .1) + (calm ? 0 : Math.sin(clock * 1.5) * .22), k = 1 - Math.exp(-dt * (playing ? (Tilt.want && Tilt.live ? 5 : 7) * (1 + up.steer * .3) : over ? .9 : 3));
   const ox = fly.x, oy = fly.y; fly.x += (tx - fly.x) * k; fly.y += (ty - fly.y) * k;
   if (dt) { fly.vx += ((fly.x - ox) / dt - fly.vx) * .2; fly.vy += ((fly.y - oy) / dt - fly.vy) * .2; }
   hen.tick(dt * (G.boost > 0 ? 1.7 : 1)); hen.position.set(fly.x, fly.y, 0);
