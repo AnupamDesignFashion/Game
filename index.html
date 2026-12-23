@@ -141,6 +141,14 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   #hud{right:16px;top:74px}
   #hud dl div{padding:0 11px}#hud dd{font-size:21px}
 }
+#tiltset [hidden]{display:none}
+#recentre[hidden]+.seg{grid-column:1/-1}
+#thumb{position:absolute;left:-36px;top:-36px;width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:#ffffff40;opacity:0;transition:opacity .2s;pointer-events:none}
+#thumb.show{opacity:.6}
+@media(pointer:coarse) and (orientation:portrait){ /* pause where both thumbs reach */
+  .play #pause{position:fixed;bottom:18px;left:50%;margin-left:-28px;width:56px;height:56px;padding:15px;border-radius:50%;opacity:.8}
+  #boss{inset:auto 0 92px}
+}
 @media(max-width:640px){#hangar{margin-top:16px}#hangar span{font-size:14px}#steer{margin:10px 0 0}#start{display:flex;flex-direction:column;align-items:center}.modes{width:100%}}
 @media(max-width:640px) and (max-height:720px){#hint{display:none}#title{font-size:min(30vw,22vh);top:5vh}.modes{gap:13px}#hangar{margin-top:14px}}
 @media(max-height:480px){
@@ -170,6 +178,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   <div id="hearts" role="img" aria-label="3 hearts left"></div>
 </div>
 <div id="boss"><span>King Crow</span><i><b id="bosshp"></b></i></div>
+<div id="thumb"></div>
 <div id="toast" role="status"></div>
 
 <div id="tools">
@@ -180,7 +189,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
 <main id="start">
   <div class="modes">
     <button id="run" disabled><b>Egg run</b><span>Grab the gold, dodge the gang</span></button>
-    <button id="fight" disabled><b>Crow fight</b><span>Hold to fire eggs right back</span></button>
+    <button id="fight" disabled><b>Crow fight</b><span>Fire eggs right back</span></button>
   </div>
   <button id="hangar"><b>Hangar</b><span>Spend <em class="bank">0</em> eggs on upgrades</span></button>
   <div id="steer" class="seg" role="group" aria-label="Steer with" hidden><button id="useTilt">Tilt</button><button id="useTouch">Touch</button></div>
@@ -194,8 +203,8 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   <div class="row"><button id="again">Fly again</button><button id="home">Main menu</button></div>
   <div id="tiltset" hidden>
     <button id="recentre">Recentre tilt</button>
-    <div class="seg" id="sens" role="group" aria-label="Tilt sensitivity"><button data-s="0">Gentle</button><button data-s="1">Normal</button><button data-s="2">Quick</button></div>
-    <label><input type="checkbox" id="flip"> Flip up and down</label>
+    <div class="seg" id="sens" role="group" aria-label="Steering sensitivity"><button data-s="0">Gentle</button><button data-s="1">Normal</button><button data-s="2">Quick</button></div>
+    <label id="flipbox"><input type="checkbox" id="flip"> Flip up and down</label>
   </div>
   <button id="upgrade">Upgrade your plane</button>
 </section>
@@ -673,7 +682,7 @@ const $ = id => document.getElementById(id), calm = matchMedia('(prefers-reduced
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('cluck.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('cluck.' + k, JSON.stringify(v)); } catch { } } };
 const LEVEL = 400, NAMES = { run: 'Egg run', fight: 'Crow fight' };
 const G = { state: 'menu', mode: 'run', dist: 0, eggs: 0, crows: 0, level: 1, lives: 3, streak: 0, speed: 6, safe: 0, boost: 0, cool: 0, shake: 0, nextEgg: 0, nextCrow: 0, nextCorn: 0, boss: null };
-let hen, henShade, island, items = [], shots = [], bits = [], fly = { x: 0, y: 0, vx: 0, vy: 0 }, aim = { x: -4, y: 0 }, keys = {}, firing = false, spin = 0, clock = 0;
+let touched = false, hen, henShade, island, items = [], shots = [], bits = [], fly = { x: 0, y: 0, vx: 0, vy: 0 }, aim = { x: -4, y: 0 }, keys = {}, firing = false, spin = 0, clock = 0;
 
 /* ---------- interface ---------- */
 const up = Hangar.own, maxLives = () => 3 + up.hearts;
@@ -697,20 +706,20 @@ async function launchFlight(mode) {
   if (starting) return; starting = true; Sound.start();
   const ok = !Tilt.want || await Tilt.enable();
   starting = false; begin(mode, { mended: 0 });
-  if (!ok) { steerBy(false, true); toast('Tilt is off here, use a finger'); } else if (Tilt.want) toast('Hold steady, then tilt to fly');
+  if (!ok) { steerBy(false, true); toast('Tilt is off here, use a finger'); } else if (Tilt.want) toast('Hold steady, then tilt to fly'); else if (Tilt.touch) toast('Slide either thumb anywhere');
   try { wake = await navigator.wakeLock?.request('screen'); } catch { }
 }
 let wake = null;
 function steerBy(tilt, quiet) {
   Tilt.want = tilt; if (!quiet) Tilt.save();
-  $('useTilt').setAttribute('aria-pressed', tilt); $('useTouch').setAttribute('aria-pressed', !tilt); $('tiltset').hidden = !tilt;
-  if (Tilt.available) $('hint').textContent = tilt ? 'Tilt to steer. In Crow fight, touch anywhere to fire. Every 30 eggs mends a heart.' : 'Drag a finger to steer. Every 30 eggs mends a heart.';
+  $('useTilt').setAttribute('aria-pressed', tilt); $('useTouch').setAttribute('aria-pressed', !tilt); $('tiltset').hidden = !Tilt.touch; $('recentre').hidden = $('flipbox').hidden = !tilt; touched = Tilt.touch && !tilt;
+  if (Tilt.available) $('hint').textContent = tilt ? 'Tilt to steer. In Crow fight, touch anywhere to fire. Every 30 eggs mends a heart.' : 'Slide either thumb anywhere to steer. Your plane fires by itself in Crow fight.';
   document.querySelectorAll('#sens button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.s === Tilt.sens)); $('flip').checked = Tilt.flip;
 }
 function begin(mode, from) {
   clearSky();
   Object.assign(G, { mode, dist: 0, eggs: 0, crows: 0, level: 1, lives: maxLives(), streak: 0, boost: 0, cool: 0 }, from);
-  drawHearts(); shown.lives = null; $('shop').hidden = true;
+  aim.x = -view.w * .15; aim.y = 1; drawHearts(); shown.lives = null; $('shop').hidden = true;
   Object.assign(G, { safe: 2, nextEgg: G.dist + 15, nextCrow: G.dist + 50, nextCorn: G.dist + 260, met: {} });
   Sound.start(); setState('play'); toast(mode === 'fight' ? 'Hold to fire!' : 'Grab the eggs!'); document.activeElement?.blur?.();
 }
@@ -816,7 +825,7 @@ function play(dt) {
   if (G.dist > G.nextEgg) { eggs(edge); G.nextEgg = G.dist + rand(28, 46); }
   if (G.dist > G.nextCrow && !G.boss) nextWave(edge);
   if (G.dist > G.nextCorn && !G.boss) { corn(edge, rand(-1.5, view.top - 1)); G.nextCorn = G.dist + rand(380, 560); }
-  if (G.mode === 'fight' && (firing || keys.Space) && G.cool <= 0) { shoot(); G.cool = .2 / (1 + up.rate * .25); }
+  if (G.mode === 'fight' && (firing || keys.Space || touched && slides()) && G.cool <= 0) { shoot(); G.cool = .2 / (1 + up.rate * .25); }
 
   const me = { x: fly.x + .1, y: fly.y - .1 };
   items = items.filter(o => {
@@ -902,7 +911,7 @@ function frame(now) {
     }
     aim.x = Math.max(-half + 2.2, Math.min(half * .35, aim.x + kx * dt * 12)); aim.y = Math.max(-2.5, Math.min(view.top, aim.y + ky * dt * 11));
   }
-  const tx = playing ? aim.x : over ? fly.x : 0, ty = playing ? aim.y : over ? -14 : (view.w < 16 ? 1.2 : .1) + (calm ? 0 : Math.sin(clock * 1.5) * .22), k = 1 - Math.exp(-dt * (playing ? (Tilt.want && Tilt.live ? 5 : 7) * (1 + up.steer * .3) : over ? .9 : 3));
+  const tx = playing ? aim.x : over ? fly.x : 0, ty = playing ? aim.y : over ? -14 : (view.w < 16 ? 1.2 : .1) + (calm ? 0 : Math.sin(clock * 1.5) * .22), k = 1 - Math.exp(-dt * (playing ? (Tilt.want && Tilt.live ? 5 : touched ? 12 : 7) * (1 + up.steer * .3) : over ? .9 : 3));
   const ox = fly.x, oy = fly.y; fly.x += (tx - fly.x) * k; fly.y += (ty - fly.y) * k;
   if (dt) { fly.vx += ((fly.x - ox) / dt - fly.vx) * .2; fly.vy += ((fly.y - oy) / dt - fly.vy) * .2; }
   hen.tick(dt * (G.boost > 0 ? 1.7 : 1)); hen.position.set(fly.x, fly.y, 0);
@@ -938,11 +947,26 @@ const ray = new THREE.Raycaster(), flat = new THREE.Plane(new THREE.Vector3(0, 0
 function point(e) {
   if (G.state !== 'play' || Tilt.want && Tilt.live) return;
   ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
-  if (ray.ray.intersectPlane(flat, hit)) { aim.x = hit.x; aim.y = hit.y + (e.pointerType === 'touch' ? 2.4 : 0); } // keep the hen above a finger
+  if (ray.ray.intersectPlane(flat, hit)) { aim.x = hit.x; aim.y = hit.y; }
 }
-canvas.addEventListener('pointerdown', e => { firing = true; point(e); try { canvas.setPointerCapture(e.pointerId); } catch { } });
-canvas.addEventListener('pointermove', point);
-for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => firing = false);
+// Touch: the whole screen is a trackpad. The plane copies the thumb's movement from wherever it lands,
+// so either hand works, nothing is covered, and a second thumb can take over at any time.
+const thumbs = new Map(), GAIN = [1.1, 1.6, 2.3]; let lead = null;
+const byThumb = e => e.pointerType !== 'mouse', slides = () => G.state === 'play' && !(Tilt.want && Tilt.live);
+function ring() { const p = slides() && thumbs.get(lead), t = $('thumb'); t.classList.toggle('show', !!p); if (p) t.style.transform = `translate(${p[0]}px,${p[1]}px)`; }
+function slide(e) {
+  const p = thumbs.get(e.pointerId); if (!p) return;
+  if (e.pointerId === lead && slides()) {
+    const k = view.w / innerWidth * GAIN[Tilt.sens], half = view.w / 2;
+    aim.x = Math.max(-half + 2.2, Math.min(half * .35, aim.x + (e.clientX - p[0]) * k));
+    aim.y = Math.max(-2.5, Math.min(view.top, aim.y - (e.clientY - p[1]) * k));
+  }
+  p[0] = e.clientX; p[1] = e.clientY; ring();
+}
+function lift(e) { if (thumbs.delete(e.pointerId) && lead === e.pointerId) lead = [...thumbs.keys()].pop() ?? null; ring(); }
+canvas.addEventListener('pointerdown', e => { firing = true; if (byThumb(e)) { touched = true; thumbs.set(lead = e.pointerId, [e.clientX, e.clientY]); ring(); } else point(e); try { canvas.setPointerCapture(e.pointerId); } catch { } });
+canvas.addEventListener('pointermove', e => byThumb(e) ? slide(e) : point(e));
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { lift(e); firing = thumbs.size > 0; });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
   if (!$('shop').hidden) { if (e.code === 'Escape') shop(false); return; }
