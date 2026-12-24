@@ -121,7 +121,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
 #list strong{text-align:center;color:#8f1a1c;font-weight:900}
 @media(max-width:860px){#list{grid-template-columns:minmax(0,1fr)}}
 .seg{display:inline-flex;background:var(--ink);border-radius:14px;padding:4px;gap:4px}
-.seg button{background:none;color:#fff;border-radius:11px;padding:6px 18px;font-weight:900}
+.seg button{background:none;color:#fff;border-radius:11px;padding:6px 14px;font-weight:900;white-space:nowrap}
 .seg button[aria-pressed=true]{background:#fff;color:var(--ink)}
 .seg[hidden],#tiltset[hidden]{display:none}
 #steer{margin:18px 0 0 10px;vertical-align:top}
@@ -138,16 +138,23 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   #list li{grid-template-columns:42px minmax(0,1fr) 112px;gap:10px;padding:10px}#list svg{width:42px;height:42px;padding:9px}
   .modes{flex-direction:column;gap:16px;max-width:340px}
   .modes button{padding:9px 14px 11px}
-  #hud{right:16px;top:74px}
+  #hud,[data-side=left] #hud{left:16px;right:16px;top:74px}
   #hud dl div{padding:0 11px}#hud dd{font-size:21px}
 }
 #tiltset [hidden]{display:none}
-#recentre[hidden]+.seg{grid-column:1/-1}
+#recentre[hidden]~.seg{grid-column:1/-1}
 #thumb{position:absolute;left:-36px;top:-36px;width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:#ffffff40;opacity:0;transition:opacity .2s;pointer-events:none}
 #thumb.show{opacity:.6}
-@media(pointer:coarse) and (orientation:portrait){ /* pause where both thumbs reach */
+#pad{position:absolute;bottom:max(34px,5vh);width:124px;height:124px;border-radius:50%;border:4px dashed #fff;background:#3b121033;display:none;place-items:center;font-size:15px;font-weight:900;text-shadow:0 1px 4px #3b1210;pointer-events:none;opacity:.75;transition:opacity .3s}
+#pad.used{opacity:0}
+[data-side=left] .play #pad{display:grid;left:26px}
+[data-side=right] .play #pad{display:grid;right:26px}
+/* left thumb: buttons swap to the left, scores to the right */
+[data-side=left] #tools{right:auto;left:16px;flex-direction:row-reverse}
+[data-side=left] #hud{left:128px;right:16px;justify-content:flex-end}
+@media(pointer:coarse) and (orientation:portrait){ /* pause within reach of the playing thumb */
   .play #pause{position:fixed;bottom:18px;left:50%;margin-left:-28px;width:56px;height:56px;padding:15px;border-radius:50%;opacity:.8}
-  #boss{inset:auto 0 92px}
+  #boss{inset:auto 0 180px}
 }
 @media(max-width:640px){#hangar{margin-top:16px}#hangar span{font-size:14px}#steer{margin:10px 0 0}#start{display:flex;flex-direction:column;align-items:center}.modes{width:100%}}
 @media(max-width:640px) and (max-height:720px){#hint{display:none}#title{font-size:min(30vw,22vh);top:5vh}.modes{gap:13px}#hangar{margin-top:14px}}
@@ -178,6 +185,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   <div id="hearts" role="img" aria-label="3 hearts left"></div>
 </div>
 <div id="boss"><span>King Crow</span><i><b id="bosshp"></b></i></div>
+<div id="pad">Slide here</div>
 <div id="thumb"></div>
 <div id="toast" role="status"></div>
 
@@ -192,7 +200,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
     <button id="fight" disabled><b>Crow fight</b><span>Fire eggs right back</span></button>
   </div>
   <button id="hangar"><b>Hangar</b><span>Spend <em class="bank">0</em> eggs on upgrades</span></button>
-  <div id="steer" class="seg" role="group" aria-label="Steer with" hidden><button id="useTilt">Tilt</button><button id="useTouch">Touch</button></div>
+  <div id="steer" class="seg" role="group" aria-label="Steer with" hidden><button id="useTilt">Tilt</button><button data-hand="left">Left thumb</button><button data-hand="right">Right thumb</button></div>
   <p id="hint">Steer with your mouse, finger or arrow keys. Every 30 eggs mends a heart.</p>
 </main>
 
@@ -203,6 +211,7 @@ body:not(.menu) #start{transform:translateY(110%);opacity:0;visibility:hidden}
   <div class="row"><button id="again">Fly again</button><button id="home">Main menu</button></div>
   <div id="tiltset" hidden>
     <button id="recentre">Recentre tilt</button>
+    <div class="seg" id="hands" role="group" aria-label="Thumb you steer with"><button data-hand="left">Left thumb</button><button data-hand="right">Right thumb</button></div>
     <div class="seg" id="sens" role="group" aria-label="Steering sensitivity"><button data-s="0">Gentle</button><button data-s="1">Normal</button><button data-s="2">Quick</button></div>
     <label id="flipbox"><input type="checkbox" id="flip"> Flip up and down</label>
   </div>
@@ -632,19 +641,19 @@ const stormMesh = () => {
 // Tilt steering. Works from gravity, so it never drifts and suits any way up or hold.
 const Tilt = {
   touch: matchMedia('(pointer:coarse)').matches, supported: 'DeviceOrientationEvent' in window,
-  want: false, live: false, x: 0, y: 0, base: null, raw: null, since: 0, perms: null, state: null, sens: 1, flip: false,
+  want: false, live: false, x: 0, y: 0, base: null, raw: null, since: 0, perms: null, state: null, sens: 1, flip: false, hand: 'right',
   RANGE: [42, 30, 20], // degrees of tilt for full travel: gentle, normal, quick
   load(store) {
     this.store = store; const s = store.get('tilt', {}) || {};
     this.available = this.touch && this.supported;
-    this.want = this.available && s.want !== false; this.sens = [0, 1, 2].includes(s.sens) ? s.sens : 1; this.flip = s.flip === true;
+    this.want = this.available && s.want !== false; this.sens = [0, 1, 2].includes(s.sens) ? s.sens : 1; this.flip = s.flip === true; this.hand = s.hand === 'left' ? 'left' : 'right';
     // On a claude.ai page the host has its own permission step before the browser's.
     window.claude?.use?.('permissions').then(async p => { this.perms = p; this.state = await p?.state?.('motion'); if (this.state?.state) this.state = this.state.state; }).catch(() => { });
     addEventListener('deviceorientation', e => this.read(e));
     const turned = () => { this.raw = null; this.recentre(); };
     screen.orientation?.addEventListener ? screen.orientation.addEventListener('change', turned) : addEventListener('orientationchange', turned);
   },
-  save() { this.store.set('tilt', { want: this.want, sens: this.sens, flip: this.flip }); },
+  save() { this.store.set('tilt', { want: this.want, sens: this.sens, flip: this.flip, hand: this.hand }); },
   recentre() { this.base = null; this.since = performance.now(); },
   // Call from a tap. Resolves true once real readings arrive.
   async enable() {
@@ -706,20 +715,21 @@ async function launchFlight(mode) {
   if (starting) return; starting = true; Sound.start();
   const ok = !Tilt.want || await Tilt.enable();
   starting = false; begin(mode, { mended: 0 });
-  if (!ok) { steerBy(false, true); toast('Tilt is off here, use a finger'); } else if (Tilt.want) toast('Hold steady, then tilt to fly'); else if (Tilt.touch) toast('Slide either thumb anywhere');
+  if (!ok) { steerBy(false, true); toast('Tilt is off here, use a finger'); } else if (Tilt.want) toast('Hold steady, then tilt to fly'); else if (Tilt.touch) toast(`Slide your ${Tilt.hand} thumb`);
   try { wake = await navigator.wakeLock?.request('screen'); } catch { }
 }
 let wake = null;
 function steerBy(tilt, quiet) {
   Tilt.want = tilt; if (!quiet) Tilt.save();
-  $('useTilt').setAttribute('aria-pressed', tilt); $('useTouch').setAttribute('aria-pressed', !tilt); $('tiltset').hidden = !Tilt.touch; $('recentre').hidden = $('flipbox').hidden = !tilt; touched = Tilt.touch && !tilt;
-  if (Tilt.available) $('hint').textContent = tilt ? 'Tilt to steer. In Crow fight, touch anywhere to fire. Every 30 eggs mends a heart.' : 'Slide either thumb anywhere to steer. Your plane fires by itself in Crow fight.';
+  $('useTilt').setAttribute('aria-pressed', tilt); document.querySelectorAll('[data-hand]').forEach(b => b.setAttribute('aria-pressed', !tilt && b.dataset.hand === Tilt.hand));
+  document.documentElement.dataset.side = Tilt.touch && !tilt ? Tilt.hand : ''; $('tiltset').hidden = !Tilt.touch; $('recentre').hidden = $('flipbox').hidden = !tilt; $('hands').hidden = tilt; touched = Tilt.touch && !tilt;
+  if (Tilt.available) $('hint').textContent = tilt ? 'Tilt to steer. In Crow fight, touch anywhere to fire. Every 30 eggs mends a heart.' : `Slide your ${Tilt.hand} thumb to steer. Your plane fires by itself in Crow fight.`;
   document.querySelectorAll('#sens button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.s === Tilt.sens)); $('flip').checked = Tilt.flip;
 }
 function begin(mode, from) {
   clearSky();
   Object.assign(G, { mode, dist: 0, eggs: 0, crows: 0, level: 1, lives: maxLives(), streak: 0, boost: 0, cool: 0 }, from);
-  aim.x = -view.w * .15; aim.y = 1; drawHearts(); shown.lives = null; $('shop').hidden = true;
+  aim.x = view.w * (touched && Tilt.hand === 'left' && view.w > 18 ? 0 : -.15); aim.y = 1; drawHearts(); shown.lives = null; $('shop').hidden = true;
   Object.assign(G, { safe: 2, nextEgg: G.dist + 15, nextCrow: G.dist + 50, nextCorn: G.dist + 260, met: {} });
   Sound.start(); setState('play'); toast(mode === 'fight' ? 'Hold to fire!' : 'Grab the eggs!'); document.activeElement?.blur?.();
 }
@@ -953,7 +963,7 @@ function point(e) {
 // so either hand works, nothing is covered, and a second thumb can take over at any time.
 const thumbs = new Map(), GAIN = [1.1, 1.6, 2.3]; let lead = null;
 const byThumb = e => e.pointerType !== 'mouse', slides = () => G.state === 'play' && !(Tilt.want && Tilt.live);
-function ring() { const p = slides() && thumbs.get(lead), t = $('thumb'); t.classList.toggle('show', !!p); if (p) t.style.transform = `translate(${p[0]}px,${p[1]}px)`; }
+function ring() { const p = slides() && thumbs.get(lead), t = $('thumb'); $('pad').classList.toggle('used', !!p); t.classList.toggle('show', !!p); if (p) t.style.transform = `translate(${p[0]}px,${p[1]}px)`; }
 function slide(e) {
   const p = thumbs.get(e.pointerId); if (!p) return;
   if (e.pointerId === lead && slides()) {
@@ -987,7 +997,7 @@ $('back').onclick = () => shop(false);
 $('sound').onclick = () => { const on = !Sound.on; Sound.set(on); store.set('sound', on); $('sound').setAttribute('aria-pressed', on); };
 Tilt.load(store); $('steer').hidden = !Tilt.available; steerBy(Tilt.want, true);
 $('useTilt').onclick = async () => { steerBy(true); if (!await Tilt.enable()) { steerBy(false, true); toast('Tilt is not available here'); } };
-$('useTouch').onclick = () => steerBy(false);
+document.querySelectorAll('[data-hand]').forEach(b => b.onclick = () => { Tilt.hand = b.dataset.hand; steerBy(false); });
 $('recentre').onclick = () => { Tilt.recentre(); resume(); toast('Recentred'); };
 $('sens').onclick = e => { const s = e.target.dataset.s; if (s) { Tilt.sens = +s; Tilt.save(); steerBy(Tilt.want, true); } };
 $('flip').onchange = e => { Tilt.flip = e.target.checked; Tilt.save(); };
